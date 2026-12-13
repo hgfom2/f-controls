@@ -6,6 +6,7 @@ import { supabase } from '../lib/supabase';
 import { readWorkbook } from '../lib/xlsx';
 import { parsePms } from '../lib/checkin/pms';
 import { verifyEntry, reconcile } from '../lib/kayit/verify';
+import { buildKayitReportHtml } from '../lib/kayit/report';
 import { ask, toast, errText, fmtDT, Field, Msg, Segmented, Loading, Empty } from './ui';
 
 const XLSX = '.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
@@ -37,7 +38,7 @@ function Start({ c, sessions, onOpen }) {
   const create = async () => {
     setBusy(true); setErr('');
     try {
-      const { rows } = parsePms(await readWorkbook(await xl.arrayBuffer()));
+      const { rows } = parsePms(await readWorkbook(await xl.arrayBuffer()), { required: ['room', 'guests'] });
       const date = modeDate(rows);
       if (open.some(s => s.kontrol_tarihi === date) && !(await ask({ title: 'Aynı tarihte açık vardiya var', body: 'Yeni bir oturum açmak yerine mevcut oturuma katılmanız önerilir. Yine de yeni oturum açılsın mı?' }))) { setBusy(false); return; }
       const pms = rows.map(r => ({ room_no: r.room_no, guests: r.guests, agency: r.agency, arrival: r.arrival, departure: r.departure }));
@@ -73,6 +74,13 @@ function Session({ c, id, twoPerson, onBack }) {
   if (!sess) return <Loading />;
   const closed = sess.status === 'kapali';
   const rec = reconcile(sess.pms, entries);
+  const printPdf = () => {
+    const w = window.open('', '_blank');
+    if (!w) { toast('Açılır pencere engellendi. Tarayıcıda bu site için izin verin.', { error: true }); return; }
+    w.document.write(buildKayitReportHtml({ sess, entries, rec, preparedBy: c.user.email }));
+    w.document.close(); w.focus();
+    setTimeout(() => w.print(), 400); // Yazdır penceresinde "PDF olarak kaydet" seçilir
+  };
   return (<>
     <div className="toolbar">
       <button type="button" className="btn ghost sm" onClick={onBack}>← Oturumlar</button>
@@ -80,6 +88,7 @@ function Session({ c, id, twoPerson, onBack }) {
       <span className="badge">{closed ? 'Kapalı' : 'Açık'}</span>
       <span className="meta">{rec.confirmed}/{rec.total} oda onaylandı · {rec.openExceptions.length} açık istisna</span>
       <Segmented label="Bölüm" value={tab} onChange={setTab} options={[['kontrol', 'Kontrol'], ['mutabakat', 'Mutabakat'], ['kayit', 'Kayıtlar']]} />
+      <button type="button" className="btn" onClick={printPdf}>PDF Rapor</button>
     </div>
     {tab === 'kontrol' && (closed ? <div className="notice">Bu oturum kapalı; yeni kayıt eklenemez.</div> : <Check c={c} sess={sess} onSaved={refresh} />)}
     {tab === 'mutabakat' && <Reconcile c={c} sess={sess} rec={rec} closed={closed} twoPerson={twoPerson} onChanged={refresh} />}
@@ -98,7 +107,7 @@ function Check({ c, sess, onSaved }) {
     setBusy(true);
     try {
       const row = { session_id: sess.id, created_by: c.user.id, created_by_email: c.user.email, tur, oda_no: room.trim(), girilen_isim: name.trim(), pms_isim: res.matched || null, sonuc: res.sonuc, note: note.trim() };
-      if (tur === 'istisna') Object.assign(row, { durum: 'acik', anahtar_verildi: keyGiven === '' ? null : keyGiven === 'evet' });
+      if (tur === 'istisna') Object.assign(row, { durum: 'acik', anahtar_verildi: res.sonuc === 'listede_yok' ? keyGiven === 'evet' : null });
       const { data, error } = await supabase.from('kb_entries').insert(row).select('id');
       if (error || !data?.length) throw error || new Error('Kaydedilemedi.');
       toast(tur === 'onay' ? `Oda ${room.trim()} onaylandı.` : 'İstisna kaydedildi.');
@@ -128,13 +137,18 @@ function Check({ c, sess, onSaved }) {
       {r.sonuc === 'benzer' && (<div className="inline">
         <label className="inline"><input type="checkbox" checked={same} onChange={e => setSame(e.target.checked)} /> İki ismi karşılaştırdım, aynı kişi.</label>
         <button type="button" className="btn" disabled={!same || busy} onClick={() => save('onay')}>Onayla</button></div>)}
-      {(r.sonuc === 'farkli' || r.sonuc === 'listede_yok') && (<div>
-        <p className="meta">Bu kayıt onaylanamaz. Belge gerçekten bu odaya aitse istisna olarak kaydedin; istisna, başka bir kullanıcı kapatana kadar açık kalır.</p>
+      {r.sonuc === 'listede_yok' && (<div>
+        <div className="notice is-warn" role="alert"><b>Check-in yapıldı mı?</b> Oda numarası ve isim PMS giriş listesinde yok. Anahtar verildiyse PMS'te check-in yapılmalıdır. Kayıt, başka bir kullanıcı kapatana kadar açık kalır.</div>
         <div className="inline">
           <label className="inline">Anahtar verildi mi?
             <select value={keyGiven} onChange={e => setKeyGiven(e.target.value)}><option value="">Seçin</option><option value="evet">Evet</option><option value="hayir">Hayır</option></select></label>
           <input placeholder="Not (isteğe bağlı)" maxLength={300} value={note} onChange={e => setNote(e.target.value)} style={{ minWidth: 220 }} />
           <button type="button" className="btn ghost" disabled={!keyGiven || busy} onClick={() => save('istisna')}>İstisna olarak kaydet</button></div></div>)}
+      {r.sonuc === 'farkli' && (<div>
+        <p className="meta">Bu kayıt onaylanamaz. Oda numarasını ve ismi belgeyle tekrar karşılaştırın; öneri düğmelerinden doğru odayı seçebilirsiniz. Çözemezseniz sorunlu olarak kaydedin, başka bir kullanıcı kapatana kadar açık kalır.</p>
+        <div className="inline">
+          <input placeholder="Not (isteğe bağlı)" maxLength={300} value={note} onChange={e => setNote(e.target.value)} style={{ minWidth: 220 }} />
+          <button type="button" className="btn ghost" disabled={busy} onClick={() => save('istisna')}>Sorunlu olarak kaydet</button></div></div>)}
     </div>)}
   </>);
 }
