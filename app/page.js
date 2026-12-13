@@ -2,7 +2,8 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { CheckinScreen } from './checkin';
-import { Loading, Msg } from './ui';
+import { KayitScreen } from './kayit';
+import { Loading, Msg, Segmented } from './ui';
 
 function Login() {
   const [email, setEmail] = useState(''); const [pw, setPw] = useState(''); const [err, setErr] = useState(''); const [busy, setBusy] = useState(false);
@@ -22,6 +23,7 @@ function Login() {
 
 export default function Page() {
   const [session, setSession] = useState(undefined);
+  const [mode, setMode] = useState('kayit');
   useEffect(() => {
     supabase.auth.getSession().then(({ data }) => setSession(data.session));
     const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => setSession(s));
@@ -32,6 +34,7 @@ export default function Page() {
   return (<main className="wrap">
     <header className="top"><h1>Check-in Kontrol <small>pilot</small></h1>
       <span className="meta">{session.user.email} <button type="button" className="btn ghost sm" onClick={() => supabase.auth.signOut()}>Çıkış</button></span></header>
-    <CheckinScreen c={{ user: session.user }} />
+    <div className="toolbar"><Segmented label="Kontrol türü" value={mode} onChange={setMode} options={[['kayit', 'Kayıt belgesi kontrolü'], ['voucher', 'Voucher kontrolü']]} /></div>
+    {mode === 'kayit' ? <KayitScreen c={{ user: session.user }} /> : <CheckinScreen c={{ user: session.user }} />}
   </main>);
 }

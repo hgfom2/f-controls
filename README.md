@@ -13,6 +13,12 @@ Tanınan voucher şablonları: Cyprus Royal Tourism, MTS Tur, TourPlus, Peninsul
 4. **Test:** `npm test` (birim + gerçek .xlsx/.pdf okuma testleri)
 5. **Vercel:** repoyu GitHub'a it → Vercel'de içe aktar → aynı iki ortam değişkenini Project Settings > Environment Variables'a ekle → Deploy.
 
+## Kayıt belgesi kontrolü (vardiya)
+
+Resepsiyonist kayıt belgesindeki **oda no + ad soyad**ı girer; sistem PMS giriş listesiyle doğrular: yeşil (birebir) onaylanır, sarı (kısmi/benzer) bilinçli onay ister, kırmızı (farklı kişi) onaylanamaz ve isim başka odada birebir eşleşiyorsa doğru odayı önerir. Listede olmayan oda **istisna** olarak kaydedilir ve başka bir kullanıcı kapatana kadar açık kalır. Mutabakat sekmesi belgesi onaylanmamış PMS odalarını ve açık istisnaları gösterir; açık istisna varken vardiya kapatılamaz.
+
+Mevcut kurulum için `supabase/migration_002_kayit.sql` dosyasını SQL Editor'de bir kez çalıştırın (sıfırdan kurulumda `schema.sql` zaten içerir).
+
 ## Notlar
 
 - **Ayarlar** sekmesinde konsept eşleme (sıra önemli) ve oda tipi alias tabloları düzenlenir. Örnek alias'lar tahmindir; PMS'teki oda adlarıyla doğrula.

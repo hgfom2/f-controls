@@ -26,12 +26,12 @@ async function loadSettings() {
     supabase.from('room_alias').select('voucher_key,pms_key').order('voucher_key'),
     supabase.from('checkin_settings').select('key,value')
   ]);
-  if (cm.error || ra.error || st.error) return { ...d, retentionDays: DEFAULT_RETENTION_DAYS, fallback: true };
+  if (cm.error || ra.error || st.error) return { ...d, retentionDays: DEFAULT_RETENTION_DAYS, twoPerson: true, fallback: true };
   const kv = Object.fromEntries(st.data.map(x => [x.key, x.value]));
   return {
     concepts: cm.data.length ? cm.data : d.concepts, aliases: ra.data,
     excludedAgencies: Array.isArray(kv.excluded_agencies) ? kv.excluded_agencies : d.excludedAgencies,
-    retentionDays: Number(kv.retention_days) || DEFAULT_RETENTION_DAYS
+    retentionDays: Number(kv.retention_days) || DEFAULT_RETENTION_DAYS, twoPerson: kv.istisna_iki_kisi !== false
   };
 }
 
@@ -243,6 +243,7 @@ function SettingsTab({ c, settings, reload }) {
   const [ra, setRa] = useState(settings.aliases.map(x => ({ ...x })));
   const [ex, setEx] = useState(settings.excludedAgencies.join(', '));
   const [days, setDays] = useState(String(settings.retentionDays));
+  const [two, setTwo] = useState(settings.twoPerson);
   const [busy, setBusy] = useState(false);
 
   async function sync(table, col, rows) { // upsert + silinenleri kaldır; RLS 0 satır döndürürse hata say
@@ -261,9 +262,9 @@ function SettingsTab({ c, settings, reload }) {
       await sync('concept_map', 'voucher_key', concepts);
       await sync('room_alias', 'voucher_key', aliases);
       const { data, error } = await supabase.from('checkin_settings').upsert([
-        { key: 'excluded_agencies', value: ex.split(',').map(x => x.trim()).filter(Boolean) }, { key: 'retention_days', value: n }
+        { key: 'excluded_agencies', value: ex.split(',').map(x => x.trim()).filter(Boolean) }, { key: 'retention_days', value: n }, { key: 'istisna_iki_kisi', value: two }
       ], { onConflict: 'key' }).select('key');
-      if (error || data.length !== 2) throw error || new Error('Kaydedilemedi (yetki).');
+      if (error || data.length !== 3) throw error || new Error('Kaydedilemedi (yetki).');
       toast('Ayarlar kaydedildi.'); await reload();
     } catch (e) { toast(errText(e), { error: true }); } finally { setBusy(false); }
   };
@@ -285,6 +286,7 @@ function SettingsTab({ c, settings, reload }) {
     <h2>Diğer</h2>
     <Field label="Voucher beklenmeyen acentalar" hint="Virgülle ayırın. Bu acentaların voucher'ı yüklenmediyse uyarı çıkmaz."><input value={ex} disabled={!edit} onChange={e => setEx(e.target.value)} /></Field>
     <Field label="Rapor saklama süresi (gün)" hint="Süre dolan kayıtlı raporlar otomatik silinir."><input type="number" min="1" value={days} disabled={!edit} onChange={e => setDays(e.target.value)} /></Field>
+    <label className="inline"><input type="checkbox" checked={two} disabled={!edit} onChange={e => setTwo(e.target.checked)} /> Kayıt belgesi istisnasını, kaydı açan kişiden farklı bir kullanıcı kapatsın</label>
     {edit && <button type="button" className="btn" disabled={busy} onClick={save}>{busy ? 'Kaydediliyor…' : 'Kaydet'}</button>}
   </div>);
 }
