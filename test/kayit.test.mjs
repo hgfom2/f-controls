@@ -35,11 +35,19 @@ test('hata 2: 512 Ahmet Gur ↔ 612 Ahmet Gursoy', () => {
   assert.equal(wrong2.suggestions[0].room_no, '612');
 });
 
-test('kısmi veya benzer isim sarı; bilinçli onay gerekir', () => {
-  assert.equal(verifyEntry({ room: '612', name: 'Gursoy' }, pms).sonuc, 'benzer');
-  assert.equal(verifyEntry({ room: '710', name: 'Selim Celikoglu' }, pms).sonuc, 'benzer');
-  assert.equal(verifyEntry({ room: '710', name: 'Selim Yildiz' }, pms).sonuc, 'farkli'); // aynı ad, farklı soyad
+test('yalnızca soyadı uyuşan kayıt onaylanamaz (aynı soyadlı aile bireyi)', () => {
+  assert.equal(verifyEntry({ room: '612', name: 'Gursoy' }, pms).sonuc, 'farkli');            // tek kelime
+  assert.equal(verifyEntry({ room: '612', name: 'Mehmet Gursoy' }, pms).sonuc, 'farkli');     // ad farklı, soyad aynı
+  assert.equal(verifyEntry({ room: '710', name: 'Selim Yildiz' }, pms).sonuc, 'farkli');      // ad aynı, soyad farklı
+  assert.match(verifyEntry({ room: '612', name: 'Gursoy' }, pms).message, /Tek kelime/);
+});
+
+test('sarı: ad birebir, soyadda yazım hatası veya ek ad farkı', () => {
   assert.equal(verifyEntry({ room: '710', name: 'Selim Celi' }, pms).sonuc, 'benzer');
+  assert.equal(verifyEntry({ room: '710', name: 'Selim Celikk' }, pms).sonuc, 'benzer');
+  const p2 = [{ room_no: '1', guests: 'AHMET CAN GURSOY' }];
+  assert.equal(verifyEntry({ room: '1', name: 'Ahmet Gursoy' }, p2).sonuc, 'benzer'); // ikinci ad eksik
+  assert.equal(verifyEntry({ room: '1', name: 'Can Gursoy' }, p2).sonuc, 'benzer');
 });
 
 test('çok kişili odada herhangi bir misafir eşleşir', () => {
@@ -47,11 +55,15 @@ test('çok kişili odada herhangi bir misafir eşleşir', () => {
   assert.equal(r.sonuc, 'uyumlu'); assert.equal(r.matched, 'AYSE GURSOY');
 });
 
-test('listede olmayan oda: istisna, isim başka odada ise öneri', () => {
-  const a = verifyEntry({ room: '999', name: 'Selim Celik' }, pms);
-  assert.equal(a.sonuc, 'listede_yok');
-  assert.deepEqual(a.suggestions, [{ room_no: '710', name: 'SELIM ÇELIK' }]);
-  assert.deepEqual(verifyEntry({ room: '999', name: 'Zeki Murat' }, pms).suggestions, []);
+test('"check-in alındı mı?" (listede_yok) yalnızca oda VE isim listede yoksa', () => {
+  const none = verifyEntry({ room: '999', name: 'Zeki Murat' }, pms);
+  assert.equal(none.sonuc, 'listede_yok'); assert.match(none.message, /Check-in yapıldı mı/);
+  // oda listede yok ama isim başka odada: check-in uyarısı yok, doğru oda önerilir
+  const moved = verifyEntry({ room: '999', name: 'Selim Celik' }, pms);
+  assert.equal(moved.sonuc, 'farkli');
+  assert.deepEqual(moved.suggestions, [{ room_no: '710', name: 'SELIM ÇELIK' }]);
+  // oda listede, isim farklı: check-in uyarısı yok
+  assert.equal(verifyEntry({ room: '710', name: 'Zeki Murat' }, pms).sonuc, 'farkli');
 });
 
 test('boş giriş', () => {
@@ -68,4 +80,17 @@ test('mutabakat: onaysız PMS odaları ve açık istisnalar', () => {
   assert.deepEqual([r.total, r.confirmed], [4, 2]);
   assert.deepEqual(r.missing.map(x => x.room_no), ['612', '711']);
   assert.equal(r.openExceptions.length, 1); assert.equal(r.closedExceptions.length, 1);
+});
+
+import { buildKayitReportHtml } from '../lib/kayit/report.js';
+test('PDF rapor: bölümler, Türkçe karakter ve kaçış', () => {
+  const sess = { kontrol_tarihi: '2026-12-13', created_by_email: 'a@x.com', created_at: '2026-12-13T05:00:00Z', status: 'kapali', closed_by_email: 'b@x.com', closed_at: '2026-12-13T12:00:00Z' };
+  const entries = [
+    { tur: 'onay', oda_no: '512', girilen_isim: 'Ahmet Gur', pms_isim: 'AHMET GUR', sonuc: 'uyumlu', created_by_email: 'a@x.com', created_at: '2026-12-13T06:00:00Z' },
+    { tur: 'istisna', oda_no: '999', girilen_isim: 'ŞÜKRÜ <b>', sonuc: 'listede_yok', anahtar_verildi: true, note: 'not', durum: 'kapandi', kapatma_notu: "PMS'te check-in yapıldı", closed_by_email: 'b@x.com', closed_at: '2026-12-13T11:00:00Z', created_by_email: 'a@x.com', created_at: '2026-12-13T07:00:00Z' }
+  ];
+  const rec = reconcile(pms, entries);
+  const h = buildKayitReportHtml({ sess, entries, rec, preparedBy: 'b@x.com', now: '2026-12-13T12:30:00Z' });
+  for (const x of ['Kayıt Belgesi Kontrol Raporu', '13.12.2026', 'ŞÜKRÜ &lt;b&gt;', 'KAPANDI', 'Verildi', 'Belgesi onaylanmamış PMS odaları', 'Onaylanan odalar', 'Yönetici onayı:', 'AHMET GUR']) assert.ok(h.includes(x), x);
+  assert.ok(h.includes('landscape'));
 });
