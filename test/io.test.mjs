@@ -17,7 +17,6 @@ test('PMS Excel: başlık satırı bulunur, tarihler ISO, toplam satırı atlan�
   assert.equal(rows.length, 3);
   assert.deepEqual([rows[0].room_no, rows[0].arrival, rows[0].departure, rows[0].board, rows[0].total, rows[0].currency, rows[0].voucher], ['1205', '2026-12-05', '2026-12-07', 'UHD', 30240, 'TRY', 'IN260929b892e4f7']);
   assert.equal(rows[1].guests, 'ÇAĞLA ÖZTÜRK / ŞÜKRÜ ÖZTÜRK');
-  assert.equal(rows[1].given_room_type, 'RESIDENCE FAMILY 2+1');
 });
 
 test('PDF -> metin -> voucher -> karşılaştırma (uçtan uca)', async () => {

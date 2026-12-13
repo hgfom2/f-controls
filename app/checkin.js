@@ -7,7 +7,7 @@ import { readWorkbook } from '../lib/xlsx';
 import { parsePms } from '../lib/checkin/pms';
 import { readPdfText } from '../lib/checkin/read';
 import { parseVoucher } from '../lib/checkin/vouchers';
-import { runCheck, roomChanges, summarize } from '../lib/checkin/compare';
+import { runCheck, summarize } from '../lib/checkin/compare';
 import { buildReportHtml } from '../lib/checkin/report';
 import { key } from '../lib/checkin/text';
 import { defaultSettings, DEFAULT_RETENTION_DAYS } from '../lib/checkin/defaults';
@@ -70,7 +70,7 @@ function CheckTab({ c, settings, res, setRes }) {
         try { vouchers.push({ name: f.name, text: await readPdfText(f) }); } catch (e) { vouchers.push({ name: f.name, error: e.message || String(e) }); }
       }
       const out = runCheck({ pms, vouchers, settings, parse: t => parseVoucher(t, settings.concepts) });
-      setRes({ ...out, changes: roomChanges(pms), date: modeDate(pms), track: {}, saved: null, createdAt: fmtDT(new Date().toISOString()), by: c.user.email });
+      setRes({ ...out, date: modeDate(pms), track: {}, saved: null, createdAt: fmtDT(new Date().toISOString()), by: c.user.email });
     } catch (e) { setErr(e.message || errText(e)); } finally { setBusy(''); }
   };
 
@@ -117,7 +117,7 @@ function Results({ c, res, setRes }) {
   const save = async () => {
     setSaving(true);
     try {
-      const { data: rep, error } = await supabase.from('checkin_reports').insert({ created_by: c.user.id, created_by_email: c.user.email, kontrol_tarihi: res.date, ozet: { ...s, room_changes: res.changes.map(x => ({ room_no: x.room_no, guests: x.guests, room_type: x.room_type, given_room_type: x.given_room_type })) } }).select('id').single();
+      const { data: rep, error } = await supabase.from('checkin_reports').insert({ created_by: c.user.id, created_by_email: c.user.email, kontrol_tarihi: res.date, ozet: s }).select('id').single();
       if (error) throw error;
       const payload = res.rows.map((r, i) => ({
         report_id: rep.id, sira: i, durum: r.status, kind: r.kind, oda_no: r.room_no || '', acenta: r.agency || '', voucher_no: r.voucher_no || '', misafirler: r.guests || '',
@@ -138,7 +138,7 @@ function Results({ c, res, setRes }) {
   const printPdf = () => {
     const w = window.open('', '_blank');
     if (!w) { toast('Açılır pencere engellendi. Tarayıcıda bu site için izin verin.', { error: true }); return; }
-    w.document.write(buildReportHtml({ date: res.date, createdAt: res.createdAt, user: res.by, summary: s, rows: withTrack(res.rows), changes: res.changes, mode: pm }));
+    w.document.write(buildReportHtml({ date: res.date, createdAt: res.createdAt, user: res.by, summary: s, rows: withTrack(res.rows), mode: pm }));
     w.document.close(); w.focus();
     setTimeout(() => w.print(), 400); // Yazdır penceresinde "PDF olarak kaydet" seçilir
   };
@@ -165,18 +165,11 @@ function Results({ c, res, setRes }) {
         {shown.map(r => (<RowView key={r.id} r={r} open={open === r.id} toggle={() => setOpen(open === r.id ? null : r.id)} t={tr(r)} onTrack={p => setTrack(r, p)} persist={n => persist(r, n)} />))}
       </tbody></table>)}
 
-    <h2>Oda tipi değişimi (verilen oda ≠ rezerve oda)</h2>
-    <p className="meta">Bilgi amaçlıdır, hata sayılmaz.</p>
-    {!res.changes.length ? <p className="meta">Değişim yok.</p> : (
-      <table className="rtable"><thead><tr><th>Oda No</th><th>Misafirler</th><th>Oda Tipi</th><th>V.Oda Tipi</th></tr></thead><tbody>
-        {res.changes.map((x, i) => <tr key={i}><td data-label="Oda No">{x.room_no}</td><td data-label="Misafirler">{x.guests}</td><td data-label="Oda Tipi">{x.room_type}</td><td data-label="V.Oda Tipi">{x.given_room_type}</td></tr>)}
-      </tbody></table>)}
-
     <h2>Eşleşmeyenler</h2>
     <p className="meta">PMS'te bulunamayan voucherlar ve voucher'ı yüklenmeyen PMS satırları.</p>
     {!unm.length ? <p className="meta">Eşleşmeyen kayıt yok.</p> : (
       <table className="rtable"><thead><tr><th>Durum</th><th>Oda No</th><th>Voucher No / Dosya</th><th>Misafirler</th><th>Açıklama</th><th>Takip</th></tr></thead><tbody>
-        {unm.map(r => (<tr key={r.id}><td data-label="Durum">{ICON[r.status]}</td><td data-label="Oda No">{r.room_no}</td><td data-label="Voucher">{r.voucher_no}</td><td data-label="Misafirler">{r.guests}</td><td data-label="Açıklama">{r.diffs.map(d => d.text).join(' | ')}</td><td className="act"><Track t={tr(r)} onTrack={p => setTrack(r, p)} persist={n => persist(r, n)} /></td></tr>))}
+        {unm.map(r => (<tr key={r.id}><td data-label="Durum">{ICON[r.status]}</td><td data-label="Oda No">{r.room_no}</td><td data-label="Voucher">{r.voucher_no}</td><td data-label="Misafirler">{r.guests}</td><td data-label="Açıklama">{r.diffs.map(d => d.text).join(' | ')}{r.text && <details><summary>Voucher metni (sorun giderme)</summary><pre style={{ whiteSpace: 'pre-wrap', fontSize: '.85em' }}>{r.text}</pre></details>}</td><td className="act"><Track t={tr(r)} onTrack={p => setTrack(r, p)} persist={n => persist(r, n)} /></td></tr>))}
       </tbody></table>)}
   </>);
 }
@@ -209,6 +202,7 @@ function Detail({ r }) {
     {r.nameRows.length > 0 && <table style={{ marginTop: 8 }}><thead><tr><th>İsim (voucher)</th><th>İsim (PMS)</th></tr></thead><tbody>
       {r.nameRows.map((x, i) => <tr key={i}><td style={cell(x.level)}>{x.voucher}</td><td style={cell(x.level)}>{x.pms}</td></tr>)}
     </tbody></table>}
+    {r.text && <details style={{ marginTop: 8 }}><summary>Voucher metni (sorun giderme)</summary><pre style={{ whiteSpace: 'pre-wrap', fontSize: '.85em' }}>{r.text}</pre></details>}
     {!r.fields.length && r.diffs.map((d, i) => <p key={i} className="meta">{d.text}</p>)}
   </div>);
 }
@@ -224,8 +218,7 @@ function ReportsTab({ c, onOpen }) {
     const saved = {}, track = {};
     const rows = data.map(x => { saved[x.sira] = x.id; if (x.takip_durumu || x.note) track[x.sira] = { s: x.takip_durumu || '', note: x.note || '' };
       return { id: x.sira, kind: x.kind, status: x.durum, room_no: x.oda_no, agency: x.acenta, voucher_no: x.voucher_no, guests: x.misafirler, diffs: x.farklar || [], fields: x.detay?.fields || [], nameRows: x.detay?.nameRows || [], template: x.detay?.template }; });
-    const { room_changes: changes = [], ...sum } = rep.ozet || {};
-    onOpen({ rows, summary: summarize(rows), changes, date: rep.kontrol_tarihi, track, saved, reportId: rep.id, createdAt: fmtDT(rep.created_at), by: rep.created_by_email || '' });
+    onOpen({ rows, summary: summarize(rows), date: rep.kontrol_tarihi, track, saved, reportId: rep.id, createdAt: fmtDT(rep.created_at), by: rep.created_by_email || '' });
   };
   const del = async rep => {
     if (!(await ask({ title: 'Rapor silinsin mi?', body: 'Bu raporun tüm satırları kalıcı olarak silinir.', confirm: 'Raporu sil', danger: true }))) return;

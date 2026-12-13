@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { norm, key, nameKey, num, ratio } from '../lib/checkin/text.js';
 import { parseVoucher } from '../lib/checkin/vouchers.js';
-import { compare, roomMatches, runCheck, roomChanges } from '../lib/checkin/compare.js';
+import { compare, roomMatches, runCheck } from '../lib/checkin/compare.js';
 import { defaultSettings, DEFAULT_CONCEPTS, DEFAULT_ALIASES } from '../lib/checkin/defaults.js';
 
 const S = defaultSettings();
@@ -227,9 +227,35 @@ test('voucherda PMS’ten fazla oda ve PMS’te fazla satır ❌', () => {
   assert.ok(r2.rows.some(r => r.room_no === '1206' && r.status === 'err' && r.diffs[0].text === "PMS'te var, voucher'da yok (AA BB)"));
 });
 
-test('oda tipi değişimi listesi', () => {
-  const l = roomChanges([pmsRow(), pmsRow({ room_no: '9', given_room_type: 'RESIDENCE FAMILY 2+1' })]);
-  assert.deepEqual(l.map(x => x.room_no), ['9']);
+test('oda tipi: voucher ↔ PMS oda tipi kelime içermesi; verilen oda tipi kullanılmaz', () => {
+  assert.ok(roomMatches('Superior Oda', 'SUPERIOR FRENCH ROOM'));
+  assert.ok(roomMatches('Superior Room', 'SUPERIOR FRENCH ROOM'));
+  assert.ok(roomMatches('Deluxe 1 + 1', 'RESIDENCE DELUXE (1+1)'));
+  assert.ok(!roomMatches('Superior Oda', 'STANDARD ROOM'));
+  assert.ok(!roomMatches('Family Room', 'SUPERIOR FRENCH ROOM'));
+  const v = parse(CYPRUS).rooms[0]; v.oda = 'Superior Oda';
+  const ok = compare(v, pmsRow({ room_type: 'SUPERIOR FRENCH ROOM', given_room_type: 'FAMILY ROOM' }), S.aliases);
+  assert.ok(!ok.errs.some(e => e.field === 'Oda tipi'));
+});
+
+test('NO NAME yer tutucusu hata üretmez; gerçek isim yine kontrol edilir', () => {
+  const v = parse(CYPRUS).rooms[0]; v.guests.ADT = ['ENGIN OZGENC', 'NO NAME'];
+  const c = compare(v, pmsRow({ guests: 'ENGIN  OZGENC / SEMIHA OZGENC' }), S.aliases);
+  assert.deepEqual(c.errs.filter(e => e.field === 'İsim'), []);
+  assert.deepEqual(c.warns, []);
+  v.guests.ADT = ['ZEKI MURAT', 'NO NAME'];
+  const d = compare(v, pmsRow({ guests: 'ENGIN OZGENC / SEMIHA OZGENC' }), S.aliases);
+  assert.ok(d.errs.some(e => e.text === "İsim PMS'te yok: ZEKI MURAT"));
+});
+
+test('oda tipi satırı okunamazsa PMS oda tipi voucher metninde aranır', () => {
+  const v = parse(CYPRUS).rooms[0]; v.oda = null;
+  const r = pmsRow({ room_type: 'SUPERIOR FRENCH ROOM' });
+  const found = compare(v, r, S.aliases, 'REZERVASYON FORMU ... Superior French Room 2+0+0 ...');
+  assert.deepEqual(found.warns, []);
+  const notFound = compare(v, r, S.aliases, 'REZERVASYON FORMU ... Standard ...');
+  assert.deepEqual(notFound.warns.map(w => w.text), ["Voucher'dan okunamadı: oda tipi"]);
+  assert.equal(compare(v, r, S.aliases).warns.length, 1);
 });
 
 test('varsayılan konsept sırası: ULTRA ALL INCLUSIVE, ALL INCLUSIVE’den önce', () => {
@@ -243,7 +269,7 @@ test('PDF rapor HTML: Türkçe karakter, kaçış, bölümler, kapsam', () => {
     { kind: 'match', status: 'ok', room_no: '1206', voucher_no: 'IN2', guests: 'ALI', diffs: [] },
     { kind: 'unmatched', status: 'warn', room_no: '9', voucher_no: '(yok)', guests: 'X', diffs: [{ text: 'Voucher yüklenmedi (X)' }] }
   ];
-  const opts = { date: '2026-12-05', createdAt: '09.12.2026 10:00', user: 'İpek Şahin', summary: { total: 3, ok: 1, warn: 1, err: 1 }, rows, changes: [{ room_no: '7', guests: 'Z', room_type: 'A', given_room_type: 'B' }] };
+  const opts = { date: '2026-12-05', createdAt: '09.12.2026 10:00', user: 'İpek Şahin', summary: { total: 3, ok: 1, warn: 1, err: 1 }, rows, };
   const h = buildReportHtml(opts);
   assert.match(h, /Check-in Kontrol Raporu/); assert.match(h, /05\.12\.2026/); assert.match(h, /İpek Şahin/); assert.match(h, /ÇAĞLA ÖZ &lt;b&gt;/);
   assert.match(h, /Giriş: voucher 2026-12-05 \/ PMS 2026-12-06/); assert.match(h, /Voucher yüklenmedi/);
